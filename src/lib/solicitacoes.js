@@ -69,6 +69,7 @@ export async function detectarOrientadoresComDadosPendentes(ano = '2026') {
     .from('orientador')
     .select('id, nome_completo, codigo_orientador')
     .not('codigo_orientador', 'is', null)
+    .or('status.is.null,status.neq.substituido')
   if (e1) throw e1
   if (!orientData?.length) return []
 

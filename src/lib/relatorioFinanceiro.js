@@ -55,6 +55,7 @@ export async function buscarDadosRelatorioFinanceiro(ano = '2026', orientadorIds
     .from('orientador')
     .select('id, nome_completo, codigo_orientador')
     .not('codigo_orientador', 'is', null)
+    .or('status.is.null,status.neq.substituido')
     .order('codigo_orientador', { ascending: true })
   if (orientadorIds && orientadorIds.length > 0) {
     query = query.in('id', orientadorIds)

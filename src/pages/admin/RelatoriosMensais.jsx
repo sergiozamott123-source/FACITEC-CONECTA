@@ -13,6 +13,8 @@ import {
   reabrirRelatorio,
   statusRelatorioNoCiclo,
   formatarDataBR,
+  relatorioDoProjeto,
+  autorDoRelatorio,
 } from '@/lib/relatorioMensal'
 import { gerarPDFRelatorioMensal } from '@/lib/relatorioMensalPdf'
 import { documentoAcervoService } from '@/lib/db'
@@ -88,12 +90,12 @@ export function RelatoriosMensais() {
           .eq('status', 'selecionado'),
         supabase
           .from('relatorio_mensal')
-          .select('*')
+          .select('*, autor:orientador_id(id, nome_completo, codigo_orientador)')
           .eq('ciclo_id', cicloSelecionadoId),
       ])
       if (e1) throw e1
       if (e2) throw e2
-      setOrientadores((projetos ?? []).filter(p => p.orientador).map(p => ({ ...p.orientador, projeto: p.titulo })))
+      setOrientadores((projetos ?? []).filter(p => p.orientador).map(p => ({ ...p.orientador, projeto: p.titulo, projetoId: p.id })))
       setRelatorios(relatoriosData ?? [])
       const { data: docs } = await documentoAcervoService.listPorEdicao(edicaoSelecionada.id)
       setDocsArquivados(docs ?? [])
@@ -135,10 +137,13 @@ export function RelatoriosMensais() {
 
   const linhas = useMemo(() => {
     if (!cicloSelecionado) return []
+    // Uma linha por projeto (orientador atual); o relatório do ciclo é o do
+    // PROJETO, e continua no nome de quem o enviou (`autor`) — numa
+    // substituição pode ser o orientador anterior.
     return orientadores.map(o => {
-      const relatorio = relatorios.find(r => r.orientador_id === o.id) ?? null
+      const relatorio = relatorioDoProjeto(relatorios, o.projetoId)
       const status = statusRelatorioNoCiclo(cicloSelecionado, relatorio)
-      return { orientador: o, relatorio, status }
+      return { orientador: o, relatorio, status, autor: autorDoRelatorio(relatorio, o) }
     })
   }, [orientadores, relatorios, cicloSelecionado])
 
@@ -189,7 +194,7 @@ export function RelatoriosMensais() {
         await gerarPDFRelatorioMensal({
           relatorio: l.relatorio,
           ciclo: cicloSelecionado,
-          orientador: l.orientador,
+          orientador: l.autor,
           projetoTitulo: l.orientador?.projeto,
           nomesBolsistas: nomes,
         })
@@ -297,9 +302,16 @@ export function RelatoriosMensais() {
             {!loading && linhas.length === 0 && (
               <tr><td colSpan={4} className="px-4 py-6 text-center text-muted-foreground">Nenhum orientador com projeto selecionado nesta edição.</td></tr>
             )}
-            {linhas.map(({ orientador, relatorio, status }) => (
+            {linhas.map(({ orientador, relatorio, status, autor }) => (
               <tr key={orientador.id} className="border-t border-border">
-                <td className="px-4 py-2.5">{orientador.nome_completo}</td>
+                <td className="px-4 py-2.5">
+                  {orientador.nome_completo}
+                  {relatorio && autor.id !== orientador.id && (
+                    <p className="text-xs text-amber-700 mt-0.5">
+                      Relatório deste ciclo feito por {autor.nome_completo ?? '—'} (orientador(a) anterior)
+                    </p>
+                  )}
+                </td>
                 <td className="px-4 py-2.5 text-muted-foreground">{orientador.projeto ?? '—'}</td>
                 <td className="px-4 py-2.5">
                   <Badge variant={STATUS_INFO[status].variant}>{STATUS_INFO[status].label}</Badge>
@@ -316,12 +328,12 @@ export function RelatoriosMensais() {
                 </td>
                 <td className="px-4 py-2.5 text-right space-x-2">
                   {relatorio?.status === 'rascunho' && (
-                    <Button variant="ghost" size="sm" onClick={() => abrirVisualizacao(relatorio, orientador)}>
+                    <Button variant="ghost" size="sm" onClick={() => abrirVisualizacao(relatorio, autor)}>
                       Ver rascunho
                     </Button>
                   )}
                   {relatorio && relatorio.status !== 'rascunho' && (
-                    <Button variant="outline" size="sm" onClick={() => abrirVisualizacao(relatorio, orientador)}>
+                    <Button variant="outline" size="sm" onClick={() => abrirVisualizacao(relatorio, autor)}>
                       Ver relatório
                     </Button>
                   )}
@@ -338,9 +350,9 @@ export function RelatoriosMensais() {
                   )}
                   {relatorio?.status === 'enviado' && (
                     <ArquivarBotao
-                      arquivado={jaArquivado(docsArquivados, 'orientador', orientador.id, 'relatorio_mensal')}
+                      arquivado={jaArquivado(docsArquivados, 'orientador', autor.id, 'relatorio_mensal')}
                       loading={arquivandoId === relatorio.id}
-                      onClick={() => handleArquivar(relatorio, orientador)}
+                      onClick={() => handleArquivar(relatorio, autor)}
                     />
                   )}
                 </td>

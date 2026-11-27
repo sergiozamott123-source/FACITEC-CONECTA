@@ -14,7 +14,7 @@ import { useParams } from "react-router-dom";
 import { supabase } from "../lib/supabase";
 import { useAdmin } from "../contexts/AdminContext";
 import { getPrograma } from "../lib/programas";
-import { listarCiclos, statusRelatorioNoCiclo } from "../lib/relatorioMensal";
+import { listarCiclos, statusRelatorioNoCiclo, relatorioDoProjeto } from "../lib/relatorioMensal";
 import { DV } from "@/lib/identidade/identidadeDinovTokens"
 
 function useProgramaAtual() {
@@ -757,19 +757,28 @@ function useResumoPrograma(edicaoId) {
       try {
         const { data: projetos, error: e1 } = await supabase
           .from("projeto")
-          .select("id, orientador_id, orientador:orientador_id(id, contrato_url)")
+          .select("id, orientador_id, orientador:orientador_id(id, contrato_url, status), contrato(signatario:orientador_id(id, contrato_url))")
           .eq("edicao_id", edicaoId)
           .eq("status", "selecionado");
         if (e1) throw e1;
 
         const projetoIds = (projetos ?? []).map(p => p.id);
-        const orientadoresPorId = {};
+
+        // Orientadores ATUAIS (projeto.orientador_id; substituídos não
+        // entram). O contrato assinado é histórico: se foi assinado pelo
+        // orientador anterior do projeto, conta como emitido — mesmo
+        // critério do card de contratos da Central de Relatórios.
+        const contratoEmitidoPorOrientador = {};
         (projetos ?? []).forEach(p => {
-          if (p.orientador_id) orientadoresPorId[p.orientador_id] = p.orientador;
+          const o = p.orientador;
+          if (!p.orientador_id || !o || o.status === "substituido") return;
+          const signatario = (p.contrato ?? []).map(c => c.signatario).find(Boolean) ?? null;
+          const emitido = Boolean(o.contrato_url || signatario?.contrato_url);
+          contratoEmitidoPorOrientador[p.orientador_id] = contratoEmitidoPorOrientador[p.orientador_id] || emitido;
         });
-        const orientadorIds = Object.keys(orientadoresPorId);
+        const orientadorIds = Object.keys(contratoEmitidoPorOrientador);
         const totalOrientadores = orientadorIds.length;
-        const comContrato = orientadorIds.filter(id => orientadoresPorId[id]?.contrato_url).length;
+        const comContrato = orientadorIds.filter(id => contratoEmitidoPorOrientador[id]).length;
 
         let bolsistasAtivos = 0;
         if (projetoIds.length) {
@@ -791,13 +800,15 @@ function useResumoPrograma(edicaoId) {
         if (cicloAberto) {
           const { data: relatorios, error: e3 } = await supabase
             .from("relatorio_mensal")
-            .select("orientador_id, status, enviado_em")
+            .select("orientador_id, projeto_id, status, enviado_em")
             .eq("ciclo_id", cicloAberto.id);
           if (e3) throw e3;
 
+          // Pendência do ciclo pelo PROJETO (quem assume por substituição
+          // herda o que o projeto já entregou).
           let enviados = 0, pendentes = 0, atrasados = 0;
-          orientadorIds.forEach(oid => {
-            const relatorio = (relatorios ?? []).find(r => r.orientador_id === oid) ?? null;
+          projetoIds.forEach(pid => {
+            const relatorio = relatorioDoProjeto(relatorios, pid);
             const status = statusRelatorioNoCiclo(cicloAberto, relatorio);
             if (status === "enviado" || status === "enviado_atrasado") enviados++;
             else if (status === "atrasado") atrasados++;

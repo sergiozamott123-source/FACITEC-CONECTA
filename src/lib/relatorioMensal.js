@@ -29,15 +29,53 @@ export async function atualizarJanelaCiclo(id, { data_abertura, data_fechamento 
   if (error) throw error
 }
 
-// ── Relatórios do orientador ────────────────────────────────────────────
-export async function listarRelatoriosDoOrientador(orientadorId) {
+// ── Relatório entregue ──────────────────────────────────────────────────
+// Um ciclo conta como entregue quando o relatório está 'enviado' ou
+// 'aprovado'. Regra única usada pelo portal, pela Secretaria e pela
+// liberação de pagamentos.
+export function relatorioEntregue(relatorio) {
+  return relatorio?.status === 'enviado' || relatorio?.status === 'aprovado'
+}
+
+// ── Relatórios do projeto ───────────────────────────────────────────────
+// A pendência de um ciclo se verifica pelo PROJETO, não pelo orientador:
+// quem assume um projeto por substituição herda os relatórios já entregues
+// pelo orientador anterior e só vê como pendente o que o projeto não
+// entregou. Cada relatório continua no nome de quem o enviou
+// (relatorio_mensal.orientador_id) — o histórico não é reescrito.
+// O orientador substituto só enxerga os relatórios do antecessor depois da
+// política de leitura por projeto (supabase/substituicao_orientador_ajustes.sql, B1).
+export async function listarRelatoriosDoProjeto(projetoId) {
   const { data, error } = await supabase
     .from('relatorio_mensal')
     .select('*')
-    .eq('orientador_id', orientadorId)
+    .eq('projeto_id', projetoId)
     .not('ciclo_id', 'is', null)
   if (error) throw error
   return data ?? []
+}
+
+// Relatório de um ciclo para um projeto, dentro de uma lista já carregada
+// (ex.: todos os relatórios de um ciclo). Se por algum motivo houver mais de
+// um, prefere o entregue.
+export function relatorioDoProjeto(relatorios, projetoId) {
+  if (!projetoId) return null
+  const doProjeto = (relatorios ?? []).filter(r => r.projeto_id === projetoId)
+  return doProjeto.find(relatorioEntregue) ?? doProjeto[0] ?? null
+}
+
+// Quem fez o relatório (histórico): o orientador gravado no próprio
+// relatório. Se for o orientador atual da linha, devolve a própria linha;
+// senão monta o autor a partir do embed `autor:orientador_id(...)`,
+// mantendo o título do projeto para PDFs e arquivamento.
+export function autorDoRelatorio(relatorio, orientadorAtual) {
+  if (!relatorio || relatorio.orientador_id === orientadorAtual?.id) return orientadorAtual
+  return {
+    ...(relatorio.autor ?? {}),
+    id: relatorio.orientador_id,
+    projeto: orientadorAtual?.projeto,
+    projetoId: orientadorAtual?.projetoId,
+  }
 }
 
 export async function salvarRascunho(payload) {
@@ -134,7 +172,7 @@ export function detectarCicloAtual(ciclos, relatoriosPorCicloId) {
 
   for (const ciclo of ordenados) {
     const relatorio = relatoriosPorCicloId[ciclo.id] ?? null
-    if (relatorio?.status === 'enviado') continue
+    if (relatorioEntregue(relatorio)) continue
 
     if (hoje < ciclo.data_abertura) {
       return { ciclo: null, relatorio: null, proximoCiclo: ciclo, atrasado: false }
@@ -148,7 +186,7 @@ export function detectarCicloAtual(ciclos, relatoriosPorCicloId) {
 
 // ── Estado do banner de notificação (dashboard e tela do relatório) ─────
 export function calcularBanner(ciclo, relatorio, atrasado) {
-  if (!ciclo || relatorio?.status === 'enviado') return null
+  if (!ciclo || relatorioEntregue(relatorio)) return null
 
   if (atrasado) {
     return {
@@ -182,7 +220,7 @@ export function formatarDataBR(dataISO) {
 
 // ── Painel da Secretaria ─────────────────────────────────────────────────
 export function statusRelatorioNoCiclo(ciclo, relatorio) {
-  if (relatorio?.status === 'enviado') {
+  if (relatorioEntregue(relatorio)) {
     const atrasado = relatorio.enviado_em && new Date(relatorio.enviado_em) > new Date(`${ciclo.data_fechamento}T23:59:59`)
     return atrasado ? 'enviado_atrasado' : 'enviado'
   }

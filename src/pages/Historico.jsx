@@ -12,7 +12,7 @@ import { useAdmin } from '@/contexts/AdminContext'
 import { pagamentoService } from '@/lib/db'
 import { buscarDadosRelatorioFinanceiro, exportarPDFFinanceiro, exportarExcelFinanceiro } from '@/lib/relatorioFinanceiro'
 import { exportarFichaCadastralPDF } from '@/lib/fichaCadastralPdf'
-import { listarCiclos, statusRelatorioNoCiclo } from '@/lib/relatorioMensal'
+import { listarCiclos, statusRelatorioNoCiclo, relatorioDoProjeto, autorDoRelatorio } from '@/lib/relatorioMensal'
 import { gerarPDFRelatorioMensal } from '@/lib/relatorioMensalPdf'
 import { computarRanking, CONSENSO_VARIANT } from '@/lib/classificacaoRanking'
 import {
@@ -95,8 +95,32 @@ function RelatorioCard({ icon: Icon, iconBg, iconColor, title, headerRight, expa
   )
 }
 
+// ── Orientadores da situação atual ──────────────────────────────────────────
+// Para seletores: o orientador de um projeto é projeto.orientador_id; quem
+// foi substituído (status 'substituido') não entra. Cada item traz os ids
+// dos projetos que a pessoa orienta hoje, para filtrar dados do grupo pelo
+// projeto (e não pelo orientador gravado em bolsista/pagamento).
+async function buscarOrientadoresAtuais(edicaoId) {
+  let query = supabase
+    .from('projeto')
+    .select('id, orientador:orientador_id(id, nome_completo, status)')
+    .eq('status', 'selecionado')
+  if (edicaoId) query = query.eq('edicao_id', edicaoId)
+  const { data, error } = await query
+  if (error) throw error
+  const porId = new Map()
+  for (const p of data ?? []) {
+    const o = p.orientador
+    if (!o || o.status === 'substituido') continue
+    const item = porId.get(o.id) ?? { id: o.id, nome_completo: o.nome_completo, projetoIds: [] }
+    item.projetoIds.push(p.id)
+    porId.set(o.id, item)
+  }
+  return [...porId.values()].sort((a, b) => (a.nome_completo ?? '').localeCompare(b.nome_completo ?? '', 'pt-BR'))
+}
+
 // ── Card 1 — Financeiro ──────────────────────────────────────────────────────
-function FinanceiroBody({ ano }) {
+function FinanceiroBody({ ano, edicaoId }) {
   const [orientadores, setOrientadores] = useState([])
   const [pagamentos, setPagamentos] = useState([])
   const [loading, setLoading] = useState(true)
@@ -107,14 +131,23 @@ function FinanceiroBody({ ano }) {
 
   useEffect(() => {
     Promise.all([
-      supabase.from('orientador').select('id, nome_completo').not('codigo_orientador', 'is', null).order('nome_completo'),
+      buscarOrientadoresAtuais(edicaoId),
       pagamentoService.list(),
-    ]).then(([oRes, pRes]) => {
-      setOrientadores(oRes.data ?? [])
+    ]).then(([oData, pRes]) => {
+      setOrientadores(oData)
       setPagamentos(pRes.data ?? [])
     }).catch(() => setErro('Não foi possível carregar os dados financeiros.'))
       .finally(() => setLoading(false))
-  }, [])
+  }, [edicaoId])
+
+  // Filtro por grupo = pelo PROJETO da parcela (bolsista → projeto; parcela
+  // de orientador → contrato → projeto). Assim o grupo de quem assumiu por
+  // substituição inclui o histórico do projeto, cada parcela no nome de quem
+  // a recebeu.
+  const projetosDoOrientadorSelecionado = useMemo(
+    () => new Set(orientadores.find(o => o.id === orientadorId)?.projetoIds ?? []),
+    [orientadores, orientadorId],
+  )
 
   const periodos = useMemo(
     () => [...new Set(pagamentos.map(p => p.mes_referencia).filter(Boolean))].sort(),
@@ -122,10 +155,10 @@ function FinanceiroBody({ ano }) {
   )
 
   const pagamentosFiltrados = useMemo(() => pagamentos.filter(p => {
-    if (orientadorId && String(p.bolsista?.orientador_id ?? '') !== orientadorId) return false
+    if (orientadorId && !projetosDoOrientadorSelecionado.has(p.bolsista?.projeto_id ?? p.contrato?.projeto_id)) return false
     if (periodo && p.mes_referencia !== periodo) return false
     return true
-  }), [pagamentos, orientadorId, periodo])
+  }), [pagamentos, orientadorId, periodo, projetosDoOrientadorSelecionado])
 
   const totalPago = pagamentosFiltrados.filter(p => p.status === 'pago').reduce((s, p) => s + Number(p.valor ?? 0), 0)
   const totalPendente = pagamentosFiltrados.filter(p => ['pendente', 'agendado'].includes(p.status)).reduce((s, p) => s + Number(p.valor ?? 0), 0)
@@ -134,7 +167,7 @@ function FinanceiroBody({ ano }) {
     setExportando(formato)
     setErro(null)
     try {
-      const orientadorIds = orientadorId ? [Number(orientadorId)] : null
+      const orientadorIds = orientadorId ? [orientadorId] : null
       const linhas = await buscarDadosRelatorioFinanceiro(ano, orientadorIds)
       if (!linhas.length) { setErro('Nenhum bolsista ativo encontrado para gerar o relatório.'); return }
       if (formato === 'excel') exportarExcelFinanceiro(linhas, ano)
@@ -228,9 +261,9 @@ function RelatorioMensalBody({ edicaoId, ciclosIniciais }) {
           .select('id, titulo, orientador:orientador_id(id, nome_completo, codigo_orientador)')
           .eq('edicao_id', edicaoId)
           .eq('status', 'selecionado'),
-        supabase.from('relatorio_mensal').select('*').eq('ciclo_id', cicloId),
+        supabase.from('relatorio_mensal').select('*, autor:orientador_id(id, nome_completo, codigo_orientador)').eq('ciclo_id', cicloId),
       ])
-      setOrientadores((pRes.data ?? []).filter(p => p.orientador).map(p => ({ ...p.orientador, projeto: p.titulo })))
+      setOrientadores((pRes.data ?? []).filter(p => p.orientador).map(p => ({ ...p.orientador, projeto: p.titulo, projetoId: p.id })))
       setRelatorios(rRes.data ?? [])
     } catch {
       setErro('Erro ao carregar o status dos relatórios.')
@@ -249,9 +282,10 @@ function RelatorioMensalBody({ edicaoId, ciclosIniciais }) {
 
   const linhas = useMemo(() => {
     if (!cicloSelecionado) return []
+    // Relatório do ciclo pelo PROJETO; o PDF sai no nome de quem o fez.
     return orientadores.map(o => {
-      const relatorio = relatorios.find(r => r.orientador_id === o.id) ?? null
-      return { orientador: o, relatorio, status: statusRelatorioNoCiclo(cicloSelecionado, relatorio) }
+      const relatorio = relatorioDoProjeto(relatorios, o.projetoId)
+      return { orientador: o, relatorio, status: statusRelatorioNoCiclo(cicloSelecionado, relatorio), autor: autorDoRelatorio(relatorio, o) }
     })
   }, [orientadores, relatorios, cicloSelecionado])
 
@@ -276,7 +310,7 @@ function RelatorioMensalBody({ edicaoId, ciclosIniciais }) {
         await gerarPDFRelatorioMensal({
           relatorio: l.relatorio,
           ciclo: cicloSelecionado,
-          orientador: l.orientador,
+          orientador: l.autor,
           projetoTitulo: l.orientador?.projeto,
           nomesBolsistas: nomes,
         })
@@ -342,8 +376,13 @@ function ContratosBody({ orientadores, ano }) {
       <div className="border border-border rounded-lg overflow-hidden divide-y divide-border">
         {orientadores.length === 0 && <p className="px-3 py-4 text-sm text-muted-foreground text-center">Nenhum orientador ativo nesta edição.</p>}
         {orientadores.map(o => (
-          <div key={o.id} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
-            <span className="truncate">{o.nome_completo}</span>
+          <div key={o.chave ?? o.id} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
+            <span className="min-w-0">
+              <span className="block truncate">{o.nome_completo}</span>
+              {o.assinadoPor && (
+                <span className="block text-xs text-amber-700 truncate">Contrato assinado por {o.assinadoPor} (substituído(a))</span>
+              )}
+            </span>
             {o.contrato_url ? (
               <span className="inline-flex items-center gap-1.5 text-xs text-green-700 shrink-0">
                 <CheckCircle2 className="w-3.5 h-3.5" /> Emitido
@@ -449,7 +488,7 @@ function defaultSelecionadas(categorias) {
   return s
 }
 
-function RelatorioPersonalizadoBody({ ano }) {
+function RelatorioPersonalizadoBody({ ano, edicaoId }) {
   // 'pessoa' (padrão) → relação do grupo (orientador + titulares + voluntários),
   // 1 linha por pessoa com CPF ao lado do nome — pronta para uso em CND na PMV.
   // 'orientador' → 1 linha por orientador, com nomes/CPFs dos bolsistas agrupados
@@ -464,8 +503,8 @@ function RelatorioPersonalizadoBody({ ano }) {
 
   useEffect(() => {
     Promise.all([
-      buscarDadosRelatorioPersonalizado(),
-      buscarDadosRelatorioPorPessoa(),
+      buscarDadosRelatorioPersonalizado(edicaoId),
+      buscarDadosRelatorioPorPessoa(edicaoId),
     ])
       .then(([porOrientador, porPessoa]) => {
         setLinhasOrientador(porOrientador)
@@ -473,7 +512,7 @@ function RelatorioPersonalizadoBody({ ano }) {
       })
       .catch(() => setErro('Não foi possível carregar os dados do relatório.'))
       .finally(() => setLoading(false))
-  }, [])
+  }, [edicaoId])
 
   const categorias = modo === 'pessoa' ? CATEGORIAS_COLUNAS_RELACAO : CATEGORIAS_COLUNAS
   const linhas = modo === 'pessoa' ? linhasPessoa : linhasOrientador
@@ -584,23 +623,20 @@ function RelatorioPersonalizadoBody({ ano }) {
 // Um único PDF, uma página completa por bolsista do grupo selecionado
 // (titulares + voluntários), pronto para destacar e anexar ao processo
 // físico enviado à Gerência Financeira (abertura de conta/cadastramento).
-function FichaCadastralBody({ ano }) {
+function FichaCadastralBody({ ano, edicaoId }) {
   const [orientadores, setOrientadores] = useState([])
   const [orientadorId, setOrientadorId] = useState('')
   const [loading, setLoading] = useState(true)
   const [erro, setErro] = useState(null)
   const [exportando, setExportando] = useState(false)
 
+  // Só orientadores atuais (projeto selecionado da edição, sem substituídos).
   useEffect(() => {
-    supabase
-      .from('orientador')
-      .select('id, nome_completo')
-      .not('codigo_orientador', 'is', null)
-      .order('nome_completo')
-      .then(({ data }) => setOrientadores(data ?? []))
+    buscarOrientadoresAtuais(edicaoId)
+      .then(setOrientadores)
       .catch(() => setErro('Não foi possível carregar os orientadores.'))
       .finally(() => setLoading(false))
-  }, [])
+  }, [edicaoId])
 
   async function handleExportar() {
     if (!orientadorId) return
@@ -677,14 +713,36 @@ export function Historico() {
     listarCiclos(edicaoId).then(setCiclos).catch(() => setCiclos([]))
   }, [edicaoId])
 
+  // Uma linha por projeto selecionado da edição, no nome do orientador ATUAL
+  // (substituídos não entram). O contrato assinado é histórico: se foi
+  // assinado pelo orientador anterior, conta como emitido e a linha anota
+  // quem assinou.
   useEffect(() => {
+    if (!edicaoId) return
     supabase
-      .from('orientador')
-      .select('id, nome_completo, contrato_url')
-      .not('codigo_orientador', 'is', null)
-      .order('nome_completo')
-      .then(({ data }) => setContratos(data ?? []))
-  }, [])
+      .from('projeto')
+      .select('id, orientador:orientador_id(id, nome_completo, contrato_url, status), contrato(orientador_id, signatario:orientador_id(id, nome_completo, contrato_url))')
+      .eq('edicao_id', edicaoId)
+      .eq('status', 'selecionado')
+      .then(({ data }) => {
+        const linhas = (data ?? [])
+          .filter(p => p.orientador && p.orientador.status !== 'substituido')
+          .map(p => {
+            const o = p.orientador
+            const signatario = (p.contrato ?? []).map(c => c.signatario).find(Boolean) ?? null
+            const assinadoPorOutro = signatario && signatario.id !== o.id ? signatario : null
+            return {
+              id: o.id,
+              chave: p.id,
+              nome_completo: o.nome_completo,
+              contrato_url: o.contrato_url ?? assinadoPorOutro?.contrato_url ?? null,
+              assinadoPor: assinadoPorOutro?.nome_completo ?? null,
+            }
+          })
+          .sort((a, b) => (a.nome_completo ?? '').localeCompare(b.nome_completo ?? '', 'pt-BR'))
+        setContratos(linhas)
+      })
+  }, [edicaoId])
 
   useEffect(() => {
     if (!edicaoId) return
@@ -728,7 +786,7 @@ export function Historico() {
           headerRight={<Badge variant="secondary" className="text-xs">Por orientador</Badge>}
           expanded={expanded.has('financeiro')} onToggle={() => toggle('financeiro')}
         >
-          {loaded.has('financeiro') ? <FinanceiroBody ano={ano} /> : null}
+          {loaded.has('financeiro') ? <FinanceiroBody ano={ano} edicaoId={edicaoId} /> : null}
         </RelatorioCard>
 
         <RelatorioCard
@@ -764,7 +822,7 @@ export function Historico() {
           headerRight={<Badge variant="secondary" className="text-xs">Monte sua própria planilha</Badge>}
           expanded={expanded.has('personalizado')} onToggle={() => toggle('personalizado')}
         >
-          {loaded.has('personalizado') ? <RelatorioPersonalizadoBody ano={ano} /> : null}
+          {loaded.has('personalizado') ? <RelatorioPersonalizadoBody ano={ano} edicaoId={edicaoId} /> : null}
         </RelatorioCard>
 
         <RelatorioCard
@@ -773,7 +831,7 @@ export function Historico() {
           headerRight={<Badge variant="secondary" className="text-xs">Por orientador/grupo</Badge>}
           expanded={expanded.has('ficha-cadastral')} onToggle={() => toggle('ficha-cadastral')}
         >
-          {loaded.has('ficha-cadastral') ? <FichaCadastralBody ano={ano} /> : null}
+          {loaded.has('ficha-cadastral') ? <FichaCadastralBody ano={ano} edicaoId={edicaoId} /> : null}
         </RelatorioCard>
       </div>
     </div>

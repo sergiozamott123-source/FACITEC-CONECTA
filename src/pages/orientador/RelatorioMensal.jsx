@@ -9,7 +9,8 @@ import {
   MIN_EVIDENCIAS,
   MAX_EVIDENCIAS,
   listarCiclos,
-  listarRelatoriosDoOrientador,
+  listarRelatoriosDoProjeto,
+  relatorioEntregue,
   salvarRascunho,
   enviarRelatorio,
   uploadEvidencia,
@@ -81,7 +82,7 @@ export function RelatorioMensal() {
       const [{ data: bData }, ciclosData, relatoriosData] = await Promise.all([
         supabase.from('bolsista').select('id,nome_completo,codigo_facitec').eq('projeto_id', projeto.id).eq('status', 'ativo').order('created_at'),
         listarCiclos(projeto.edicao_id),
-        listarRelatoriosDoOrientador(orientador.id),
+        listarRelatoriosDoProjeto(projeto.id),
       ])
       const bolsistasAtivos = bData ?? []
       setBolsistas(bolsistasAtivos)
@@ -102,8 +103,15 @@ export function RelatorioMensal() {
     }
   }
 
+  // Relatório deste ciclo iniciado por outro orientador do projeto (ex.: o
+  // antecessor, numa substituição): fica só para consulta — gravar aqui
+  // criaria um segundo relatório do mesmo projeto no mesmo ciclo, porque o
+  // upsert é por (orientador_id, ciclo_id).
+  const relatorioDeOutroOrientador = !!relatorioAtual && !!orientador?.id && relatorioAtual.orientador_id !== orientador.id
+
   const persistirRascunho = useCallback(async (formAtual) => {
     if (!cicloInfo?.ciclo) return
+    if (relatorioAtual && relatorioAtual.orientador_id !== orientador.id) return
     setSalvando(true)
     try {
       const frequencia_bolsistas = bolsistas.map(b => ({
@@ -129,11 +137,11 @@ export function RelatorioMensal() {
     } finally {
       setSalvando(false)
     }
-  }, [cicloInfo, bolsistas, orientador, projeto])
+  }, [cicloInfo, bolsistas, orientador, projeto, relatorioAtual])
 
   useEffect(() => {
     if (!prontoParaAutoSave.current) return
-    if (!cicloInfo?.ciclo || relatorioAtual?.status === 'enviado') return
+    if (!cicloInfo?.ciclo || relatorioEntregue(relatorioAtual) || relatorioDeOutroOrientador) return
 
     if (debounceRef.current) clearTimeout(debounceRef.current)
     debounceRef.current = setTimeout(() => persistirRascunho(form), 1500)
@@ -266,8 +274,19 @@ export function RelatorioMensal() {
           <>
             <BannerRelatorioMensal banner={banner} />
 
-            {/* ── Visão somente leitura, já enviado ── */}
-            {relatorioAtual?.status === 'enviado' ? (
+            {/* ── Rascunho do ciclo iniciado por outro orientador do projeto ── */}
+            {relatorioDeOutroOrientador && !relatorioEntregue(relatorioAtual) ? (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 space-y-1">
+                <p className="text-sm font-semibold text-amber-900">
+                  Ciclo {cicloInfo.ciclo.numero_ciclo} — {cicloInfo.ciclo.mes_referencia}
+                </p>
+                <p className="text-sm text-amber-800">
+                  O relatório deste ciclo foi iniciado pelo orientador anterior do projeto e ainda não foi enviado.
+                  Fale com a Secretaria para definir quem conclui o envio deste ciclo.
+                </p>
+              </div>
+            ) : /* ── Visão somente leitura, já enviado ── */
+            relatorioEntregue(relatorioAtual) ? (
               <div className="bg-white rounded-xl border border-gray-200 p-5 space-y-5">
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-bold text-gray-800">

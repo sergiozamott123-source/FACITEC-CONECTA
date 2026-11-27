@@ -8,6 +8,7 @@
 // Nada de UI aqui — apenas funções puras/testáveis sobre o Supabase.
 
 import { supabase } from '@/lib/supabase'
+import { relatorioEntregue, relatorioDoProjeto } from '@/lib/relatorioMensal'
 
 function hojeISO() {
   return new Date().toISOString().slice(0, 10)
@@ -189,6 +190,17 @@ export async function gerarPagamentosDoCiclo(edicaoId, cicloId) {
   return criados
 }
 
+// ── Relatório do ciclo que vale para uma parcela ──────────────────────────
+// A liberação verifica o relatório pelo PROJETO da parcela (contrato →
+// projeto), nunca pelo orientador_id gravado nela: numa substituição de
+// orientador, as parcelas já geradas continuam no nome de quem as recebeu,
+// mas o relatório do ciclo pode ter sido enviado pelo orientador atual (ou
+// pelo anterior). `projetoIdPorContrato` é um mapa contrato_id → projeto_id.
+export function relatorioDoCicloParaPagamento(pagamento, relatoriosDoCiclo, projetoIdPorContrato) {
+  const projetoId = projetoIdPorContrato?.[pagamento.contrato_id] ?? null
+  return relatorioDoProjeto(relatoriosDoCiclo, projetoId)
+}
+
 // ── 3 — Elegibilidade de um pagamento ─────────────────────────────────────
 // `beneficiario` (opcional, Fase 22) é o item já enriquecido vindo de
 // listarBeneficiariosPagaveis — carrega os campos de documentação e o flag
@@ -206,7 +218,7 @@ export async function calcularElegibilidade(pagamento, relatorioDoCiclo, saldoCo
     return { estado: 'cancelado', motivo: null }
   }
 
-  if (!relatorioDoCiclo || relatorioDoCiclo.status !== 'enviado') {
+  if (!relatorioEntregue(relatorioDoCiclo)) {
     return { estado: 'pendente_requisito', motivo: 'Relatório não enviado' }
   }
 
@@ -709,12 +721,19 @@ export async function contarPagamentosEmAtencao(edicaoId) {
   if (!pagamentos?.length) return 0
 
   const contratoIds = [...new Set(pagamentos.map(p => p.contrato_id).filter(Boolean))]
-  const saldosArr = await Promise.all(contratoIds.map(id => calcularSaldoContrato(id)))
+  const [saldosArr, { data: contratos, error: eCon }] = await Promise.all([
+    Promise.all(contratoIds.map(id => calcularSaldoContrato(id))),
+    contratoIds.length
+      ? supabase.from('contrato').select('id, projeto_id').in('id', contratoIds)
+      : Promise.resolve({ data: [], error: null }),
+  ])
+  if (eCon) throw eCon
   const saldoPorContrato = Object.fromEntries(contratoIds.map((id, i) => [id, saldosArr[i]]))
+  const projetoIdPorContrato = Object.fromEntries((contratos ?? []).map(c => [c.id, c.projeto_id]))
 
   let contagem = 0
   for (const p of pagamentos) {
-    const relatorio = relatorios.find(r => r.orientador_id === p.orientador_id) ?? null
+    const relatorio = relatorioDoCicloParaPagamento(p, relatorios, projetoIdPorContrato)
     const saldo = saldoPorContrato[p.contrato_id] ?? { reservado: 0, pago: 0, comprometido: 0, disponivel: 0 }
     const { estado } = await calcularElegibilidade(p, relatorio, saldo)
     if (estado === 'retido_cnd' || estado === 'bloqueado_saldo') contagem++

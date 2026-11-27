@@ -25,6 +25,7 @@ import {
   buscarCndMaisRecentePorBeneficiario,
   verificarSubstituicoesNoCiclo,
   buscarHistoricoPagamentosContrato,
+  relatorioDoCicloParaPagamento,
 } from '@/lib/pagamentos'
 import { listarCndVencendoEmBreve, uploadCnd } from '@/lib/cnd'
 import { exportarRelatorioDAF } from '@/lib/relatorioPagamentoDAF'
@@ -260,6 +261,18 @@ function ConfirmarPagamentoModal({ item, onClose, onConfirmar }) {
   )
 }
 
+// ── Orientador atual x signatário do contrato ───────────────────────────────
+// Numa substituição de orientador o contrato assinado continua no nome de
+// quem o assinou (contrato.orientador_id), mas a situação atual — título do
+// card, FSPB de novos lotes — segue o orientador do projeto.
+function orientadorAtualDoContrato(contrato) {
+  return contrato?.projeto?.orientador ?? contrato?.orientador ?? null
+}
+
+function orientadorAtualIdDoContrato(contrato) {
+  return contrato?.projeto?.orientador_id ?? contrato?.orientador_id ?? null
+}
+
 // ── Card de um contrato (orientador + sua equipe pagável) ───────────────────
 function ContratoCard({ contrato, saldo, linhas, cicloSelecionado, selecionadosSet,
   onToggleSelecionado, onSelecionarConjunto, onEnviarSelecionados, onAbrirConfirmarLote,
@@ -268,9 +281,14 @@ function ContratoCard({ contrato, saldo, linhas, cicloSelecionado, selecionadosS
     ? Math.min(100, ((saldo.pago + saldo.comprometido) / saldo.reservado) * 100)
     : 0
 
-  const orientadorDesclassificado = contrato.orientador?.status === 'desclassificado'
+  const orientadorAtual = orientadorAtualDoContrato(contrato)
+  const orientadorDesclassificado = orientadorAtual?.status === 'desclassificado'
+  const signatarioDiferente = !!contrato.orientador_id && contrato.orientador_id !== orientadorAtualIdDoContrato(contrato)
 
-  const liberados = linhas.filter(l => l.pagamento && l.eligibilidade?.estado === 'liberado')
+  // Linhas históricas (parcela deste ciclo em nome de quem já não é
+  // beneficiário atual — ex.: orientador substituído) nunca são enviadas
+  // daqui; só podem ser confirmadas, se já estiverem aguardando confirmação.
+  const liberados = linhas.filter(l => l.pagamento && !l.beneficiario.historico && l.eligibilidade?.estado === 'liberado')
   const liberadosIds = liberados.map(l => l.pagamento.id)
   const solicitados = linhas.filter(l => l.pagamento && l.eligibilidade?.estado === 'solicitado')
   const solicitadosIds = solicitados.map(l => l.pagamento.id)
@@ -282,7 +300,9 @@ function ContratoCard({ contrato, saldo, linhas, cicloSelecionado, selecionadosS
   // ser confirmado — inclui liberado/solicitado/pago para poder ser emitido
   // antes do envio e reimpresso como registro histórico depois.
   const elegiveisParaDAF = linhas.filter(l =>
-    l.pagamento && ['liberado', 'solicitado', 'pago'].includes(l.eligibilidade?.estado)
+    l.pagamento && (l.beneficiario.historico
+      ? ['solicitado', 'pago'].includes(l.eligibilidade?.estado)
+      : ['liberado', 'solicitado', 'pago'].includes(l.eligibilidade?.estado))
   )
   const beneficiariosParaDAF = elegiveisParaDAF.map(l => ({
     nome: l.beneficiario.nome,
@@ -301,10 +321,16 @@ function ContratoCard({ contrato, saldo, linhas, cicloSelecionado, selecionadosS
         <div className="flex items-center justify-between flex-wrap gap-2">
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <CardTitle className="text-base">{contrato.orientador?.nome_completo ?? '—'}</CardTitle>
+              <CardTitle className="text-base">{orientadorAtual?.nome_completo ?? '—'}</CardTitle>
               {orientadorDesclassificado && <Badge variant="destructive">Desclassificado</Badge>}
               {temBolsistaDesligado && <Badge variant="destructive">Tem bolsista desligado</Badge>}
             </div>
+            {signatarioDiferente && (
+              <p className="text-xs text-amber-700 mt-0.5">
+                Contrato assinado por {contrato.orientador?.nome_completo ?? '—'}
+                {contrato.orientador?.status === 'substituido' ? ' (substituído(a))' : ''}
+              </p>
+            )}
             <p className="text-xs text-muted-foreground mt-0.5">
               {contrato.numero_contrato ? `Contrato nº ${contrato.numero_contrato}` : 'Sem número de contrato'}
               {contrato.codigo_facitec_orientador ? ` · ${contrato.codigo_facitec_orientador}` : ''}
@@ -351,7 +377,7 @@ function ContratoCard({ contrato, saldo, linhas, cicloSelecionado, selecionadosS
                 {linhas.map(({ beneficiario, pagamento, eligibilidade }) => (
                   <tr key={`${beneficiario.beneficiario_tipo}-${beneficiario.id}`} className="border-b border-border last:border-0">
                     <td className="py-2 pr-2 align-top">
-                      {pagamento && (eligibilidade?.estado === 'liberado' || eligibilidade?.estado === 'solicitado') && (
+                      {pagamento && ((!beneficiario.historico && eligibilidade?.estado === 'liberado') || eligibilidade?.estado === 'solicitado') && (
                         <input
                           type="checkbox"
                           checked={selecionadosSet.has(pagamento.id)}
@@ -362,7 +388,10 @@ function ContratoCard({ contrato, saldo, linhas, cicloSelecionado, selecionadosS
                     </td>
                     <td className="py-2 pr-2 align-top">
                       <p className="text-foreground">{beneficiario.nome}</p>
-                      <p className="text-xs text-muted-foreground">{beneficiario.beneficiario_tipo === 'orientador' ? 'Orientador' : 'Bolsista'}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {beneficiario.beneficiario_tipo === 'orientador' ? 'Orientador' : 'Bolsista'}
+                        {beneficiario.historico ? ' · histórico (não é mais beneficiário atual)' : ''}
+                      </p>
                     </td>
                     <td className="py-2 pr-2 align-top">
                       {!pagamento ? (
@@ -391,16 +420,16 @@ function ContratoCard({ contrato, saldo, linhas, cicloSelecionado, selecionadosS
                       {fmt(pagamento?.valor ?? beneficiario.valor_padrao)}
                     </td>
                     <td className="py-2 align-top text-right">
-                      {pagamento && eligibilidade?.estado === 'liberado' && (
+                      {pagamento && !beneficiario.historico && eligibilidade?.estado === 'liberado' && (
                         <Button size="sm" variant="outline" onClick={() => onEnviarUm(pagamento.id)}>Enviar para pagamento</Button>
                       )}
                       {pagamento && eligibilidade?.estado === 'solicitado' && (
                         <Button size="sm" variant="outline" onClick={() => onAbrirConfirmarUm(pagamento, beneficiario)}>Confirmar pagamento</Button>
                       )}
-                      {pagamento && eligibilidade?.estado === 'retido_cnd' && (
+                      {pagamento && !beneficiario.historico && eligibilidade?.estado === 'retido_cnd' && (
                         <Button size="sm" variant="outline" onClick={() => onAbrirCnd(pagamento, beneficiario)}>Conferir CND</Button>
                       )}
-                      {pagamento && eligibilidade?.estado === 'bloqueado_saldo' && (
+                      {pagamento && !beneficiario.historico && eligibilidade?.estado === 'bloqueado_saldo' && (
                         <Button size="sm" variant="outline" onClick={() => onAbrirSaldo(pagamento, beneficiario)}>Liberar mesmo assim</Button>
                       )}
                     </td>
@@ -464,6 +493,7 @@ export function Financeiro() {
 
   const [pagamentos, setPagamentos] = useState([])
   const [relatorios, setRelatorios] = useState([])
+  const [pessoasDosPagamentos, setPessoasDosPagamentos] = useState({})
   const [saldos, setSaldos] = useState({})
   const [elegibilidades, setElegibilidades] = useState({})
   const [substituicaoAlertas, setSubstituicaoAlertas] = useState([])
@@ -593,7 +623,24 @@ export function Financeiro() {
       if (ePag) throw ePag
       if (eRel) throw eRel
 
-      setPagamentos(pagamentosData ?? [])
+      // Nomes de quem recebeu cada parcela do ciclo — usados nas linhas
+      // históricas (parcela em nome de quem já não é beneficiário atual,
+      // ex.: orientador substituído), que não estão em `beneficiarios`.
+      const pags = pagamentosData ?? []
+      const oriIds = [...new Set(pags.filter(p => p.beneficiario_tipo === 'orientador').map(p => p.orientador_id).filter(Boolean))]
+      const bolIds = [...new Set(pags.filter(p => p.beneficiario_tipo === 'bolsista').map(p => p.bolsista_id).filter(Boolean))]
+      const [{ data: oriNomes, error: eOriN }, { data: bolNomes, error: eBolN }] = await Promise.all([
+        oriIds.length ? supabase.from('orientador').select('id, nome_completo, cpf').in('id', oriIds) : Promise.resolve({ data: [], error: null }),
+        bolIds.length ? supabase.from('bolsista').select('id, nome_completo, cpf').in('id', bolIds) : Promise.resolve({ data: [], error: null }),
+      ])
+      if (eOriN) throw eOriN
+      if (eBolN) throw eBolN
+      setPessoasDosPagamentos({
+        ...Object.fromEntries((oriNomes ?? []).map(o => [`orientador:${o.id}`, o])),
+        ...Object.fromEntries((bolNomes ?? []).map(b => [`bolsista:${b.id}`, b])),
+      })
+
+      setPagamentos(pags)
       setRelatorios(relatoriosData ?? [])
       setSaldos(Object.fromEntries(contratos.map((c, i) => [c.id, saldosArr[i]])))
       setSubstituicaoAlertas(alertasSubstituicao ?? [])
@@ -607,12 +654,19 @@ export function Financeiro() {
   useEffect(() => { carregarDadosCiclo() }, [carregarDadosCiclo])
 
   // ── Elegibilidade de cada pagamento do ciclo selecionado ────────────────
+  // O relatório do ciclo é verificado pelo PROJETO da parcela (contrato →
+  // projeto), não pelo orientador_id gravado nela.
+  const projetoIdPorContrato = useMemo(
+    () => Object.fromEntries(contratos.map(c => [c.id, c.projeto_id])),
+    [contratos],
+  )
+
   useEffect(() => {
     let cancelado = false
     async function calcular() {
       const map = {}
       for (const p of pagamentos) {
-        const relatorio = relatorios.find(r => r.orientador_id === p.orientador_id) ?? null
+        const relatorio = relatorioDoCicloParaPagamento(p, relatorios, projetoIdPorContrato)
         const saldo = saldos[p.contrato_id] ?? { reservado: 0, pago: 0, comprometido: 0, disponivel: 0 }
         const beneficiario = beneficiarios.find(b =>
           b.beneficiario_tipo === p.beneficiario_tipo &&
@@ -624,23 +678,50 @@ export function Financeiro() {
     }
     calcular()
     return () => { cancelado = true }
-  }, [pagamentos, relatorios, saldos, beneficiarios])
+  }, [pagamentos, relatorios, saldos, beneficiarios, projetoIdPorContrato])
 
   const linhasPorContrato = useMemo(() => {
     const map = {}
     for (const contrato of contratos) {
       const doContrato = beneficiarios.filter(b => b.contrato_id === contrato.id)
-      map[contrato.id] = doContrato.map(beneficiario => {
+      const usados = new Set()
+      const linhas = doContrato.map(beneficiario => {
         const pagamento = pagamentos.find(p =>
           p.beneficiario_tipo === beneficiario.beneficiario_tipo &&
           (beneficiario.beneficiario_tipo === 'orientador' ? p.orientador_id === beneficiario.id : p.bolsista_id === beneficiario.id)
         ) ?? null
+        if (pagamento) usados.add(pagamento.id)
         const eligibilidade = pagamento ? (elegibilidades[pagamento.id] ?? null) : null
         return { beneficiario, pagamento, eligibilidade }
       })
+
+      // Histórico: parcelas deste contrato no ciclo em nome de quem não é
+      // mais beneficiário atual (ex.: orientador substituído). Continuam no
+      // nome de quem as recebeu; as canceladas ficam de fora.
+      const historicas = pagamentos
+        .filter(p => p.contrato_id === contrato.id && !usados.has(p.id) && p.status !== 'cancelado')
+        .map(p => {
+          const id = p.beneficiario_tipo === 'orientador' ? p.orientador_id : p.bolsista_id
+          const pessoa = pessoasDosPagamentos[`${p.beneficiario_tipo}:${id}`]
+          return {
+            beneficiario: {
+              beneficiario_tipo: p.beneficiario_tipo,
+              id,
+              nome: pessoa?.nome_completo ?? '—',
+              cpf: pessoa?.cpf ?? null,
+              valor_padrao: Number(p.valor ?? 0),
+              contrato_id: contrato.id,
+              historico: true,
+            },
+            pagamento: p,
+            eligibilidade: elegibilidades[p.id] ?? null,
+          }
+        })
+
+      map[contrato.id] = [...linhas, ...historicas]
     }
     return map
-  }, [contratos, beneficiarios, pagamentos, elegibilidades])
+  }, [contratos, beneficiarios, pagamentos, elegibilidades, pessoasDosPagamentos])
 
   const cicloSelecionado = ciclos.find(c => c.id === cicloId) ?? null
   const cicloLabel = cicloSelecionado ? `Ciclo ${cicloSelecionado.numero_ciclo} — ${cicloSelecionado.mes_referencia}` : null
@@ -694,7 +775,7 @@ export function Financeiro() {
       await enviarParaPagamento({
         pagamentoIds: [pagamentoId],
         contratoId: pag?.contrato_id ?? null,
-        orientadorId: pag?.orientador_id ?? null,
+        orientadorId: orientadorAtualIdDoContrato(contrato) ?? pag?.orientador_id ?? null,
         ciclo: cicloLabel,
         criadoPor,
         anoExercicio: contrato?.ano_exercicio,
@@ -714,7 +795,7 @@ export function Financeiro() {
       await enviarParaPagamento({
         pagamentoIds: ids,
         contratoId,
-        orientadorId: contrato?.orientador_id ?? null,
+        orientadorId: orientadorAtualIdDoContrato(contrato),
         ciclo: cicloLabel,
         criadoPor,
         anoExercicio: contrato?.ano_exercicio,
@@ -810,7 +891,7 @@ export function Financeiro() {
       const novaFicha = await garantirSolicitacaoPagamento({
         pagamentoIds,
         contratoId: contrato.id,
-        orientadorId: contrato.orientador_id ?? null,
+        orientadorId: orientadorAtualIdDoContrato(contrato),
         ciclo: cicloLabel,
         criadoPor,
         anoExercicio: contrato.ano_exercicio,

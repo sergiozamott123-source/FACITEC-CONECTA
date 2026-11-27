@@ -63,50 +63,60 @@ export const CATEGORIAS_COLUNAS = [
 
 // ── Busca de dados ────────────────────────────────────────────────────────
 
-export async function buscarDadosRelatorioPersonalizado() {
-  // 1 — orientadores "de verdade" (selecionados na edição, não meros inscritos)
-  const { data: orientData, error: e1 } = await supabase
-    .from('orientador')
-    .select('id, nome_completo, email, telefone, codigo_orientador, cpf, escola, contrato_url')
-    .not('codigo_orientador', 'is', null)
-    .order('nome_completo', { ascending: true })
-  if (e1) throw e1
-  if (!orientData?.length) return []
-
-  const orientIds = orientData.map(o => o.id)
-
-  // 2 — projeto selecionado de cada orientador
-  const { data: projData, error: e2 } = await supabase
+// Grupos da situação atual: um por projeto selecionado (opcionalmente só da
+// edição informada), com o orientador ATUAL do projeto (projeto.orientador_id
+// — substituídos não entram) e os bolsistas ativos agrupados pelo PROJETO.
+// O contrato assinado é histórico: se foi assinado pelo orientador anterior,
+// conta como emitido.
+async function buscarGruposAtuais(edicaoId) {
+  let query = supabase
     .from('projeto')
-    .select('id, titulo, area_conhecimento, status, orientador_id')
-    .in('orientador_id', orientIds)
+    .select(`id, titulo, area_conhecimento, status,
+      orientador:orientador_id(id, nome_completo, email, telefone, codigo_orientador, cpf, escola, contrato_url, status),
+      contrato(signatario:orientador_id(id, contrato_url))`)
     .eq('status', 'selecionado')
+  if (edicaoId) query = query.eq('edicao_id', edicaoId)
+  const { data: projData, error: e1 } = await query
+  if (e1) throw e1
+
+  // orientadores "de verdade": código atribuído e não substituídos
+  const projetos = (projData ?? []).filter(p =>
+    p.orientador && p.orientador.codigo_orientador && p.orientador.status !== 'substituido'
+  )
+  if (!projetos.length) return []
+
+  const { data: bolsistaData, error: e2 } = await supabase
+    .from('bolsista')
+    .select('id, nome_completo, cpf, tipo, projeto_id')
+    .in('projeto_id', projetos.map(p => p.id))
+    .eq('status', 'ativo')
+    .order('nome_completo', { ascending: true })
   if (e2) throw e2
 
-  const projetoPorOrientador = Object.fromEntries((projData ?? []).map(p => [p.orientador_id, p]))
-  const orientadoresAtivos = orientData.filter(o => projetoPorOrientador[o.id])
-  if (!orientadoresAtivos.length) return []
-
-  const idsAtivos = orientadoresAtivos.map(o => o.id)
-
-  // 3 — bolsistas ativos, agrupados por orientador_id
-  const { data: bolsistaData, error: e3 } = await supabase
-    .from('bolsista')
-    .select('id, nome_completo, cpf, tipo, orientador_id')
-    .in('orientador_id', idsAtivos)
-    .eq('status', 'ativo')
-  if (e3) throw e3
-
-  const bolsistasPorOrientador = {}
+  const bolsistasPorProjeto = {}
   ;(bolsistaData ?? []).forEach(b => {
-    if (!bolsistasPorOrientador[b.orientador_id]) bolsistasPorOrientador[b.orientador_id] = []
-    bolsistasPorOrientador[b.orientador_id].push(b)
+    if (!bolsistasPorProjeto[b.projeto_id]) bolsistasPorProjeto[b.projeto_id] = []
+    bolsistasPorProjeto[b.projeto_id].push(b)
   })
 
-  // 4 — monta uma linha por orientador
-  return orientadoresAtivos.map(o => {
-    const projeto = projetoPorOrientador[o.id]
-    const bolsistas = bolsistasPorOrientador[o.id] ?? []
+  return projetos
+    .map(p => {
+      const signatario = (p.contrato ?? []).map(c => c.signatario).find(Boolean) ?? null
+      return {
+        orientador: p.orientador,
+        projeto: p,
+        bolsistas: bolsistasPorProjeto[p.id] ?? [],
+        contratoEmitido: Boolean(p.orientador.contrato_url || signatario?.contrato_url),
+      }
+    })
+    .sort((a, b) => (a.orientador.nome_completo ?? '').localeCompare(b.orientador.nome_completo ?? '', 'pt-BR'))
+}
+
+export async function buscarDadosRelatorioPersonalizado(edicaoId = null) {
+  const grupos = await buscarGruposAtuais(edicaoId)
+
+  // uma linha por orientador (grupo)
+  return grupos.map(({ orientador: o, projeto, bolsistas, contratoEmitido }) => {
     const titularesList = bolsistas.filter(b => b.tipo !== 'voluntario')
     const voluntariosList = bolsistas.filter(b => b.tipo === 'voluntario')
     const titulares = titularesList.map(b => b.nome_completo).filter(Boolean)
@@ -129,7 +139,7 @@ export async function buscarDadosRelatorioPersonalizado() {
       voluntarios_nomes: voluntarios.join(', '),
       voluntarios_cpfs: voluntariosCpfs.join(', '),
       total_bolsistas: bolsistas.length,
-      status_contrato: o.contrato_url ? 'Emitido' : 'Pendente',
+      status_contrato: contratoEmitido ? 'Emitido' : 'Pendente',
     }
   })
 }
@@ -162,52 +172,13 @@ export const CATEGORIAS_COLUNAS_RELACAO = [
   },
 ]
 
-export async function buscarDadosRelatorioPorPessoa() {
-  // 1 — orientadores "de verdade" (mesmo critério do relatório por orientador)
-  const { data: orientData, error: e1 } = await supabase
-    .from('orientador')
-    .select('id, nome_completo, codigo_orientador, cpf, escola, contrato_url')
-    .not('codigo_orientador', 'is', null)
-    .order('nome_completo', { ascending: true })
-  if (e1) throw e1
-  if (!orientData?.length) return []
+export async function buscarDadosRelatorioPorPessoa(edicaoId = null) {
+  // mesmo critério do relatório por orientador (grupos atuais, por projeto)
+  const grupos = await buscarGruposAtuais(edicaoId)
 
-  const orientIds = orientData.map(o => o.id)
-
-  // 2 — projeto selecionado de cada orientador
-  const { data: projData, error: e2 } = await supabase
-    .from('projeto')
-    .select('id, titulo, orientador_id')
-    .in('orientador_id', orientIds)
-    .eq('status', 'selecionado')
-  if (e2) throw e2
-
-  const projetoPorOrientador = Object.fromEntries((projData ?? []).map(p => [p.orientador_id, p]))
-  const orientadoresAtivos = orientData.filter(o => projetoPorOrientador[o.id])
-  if (!orientadoresAtivos.length) return []
-
-  const idsAtivos = orientadoresAtivos.map(o => o.id)
-
-  // 3 — bolsistas ativos, agrupados por orientador_id
-  const { data: bolsistaData, error: e3 } = await supabase
-    .from('bolsista')
-    .select('id, nome_completo, cpf, tipo, orientador_id')
-    .in('orientador_id', idsAtivos)
-    .eq('status', 'ativo')
-    .order('nome_completo', { ascending: true })
-  if (e3) throw e3
-
-  const bolsistasPorOrientador = {}
-  ;(bolsistaData ?? []).forEach(b => {
-    if (!bolsistasPorOrientador[b.orientador_id]) bolsistasPorOrientador[b.orientador_id] = []
-    bolsistasPorOrientador[b.orientador_id].push(b)
-  })
-
-  // 4 — monta o grupo: 1 linha para o orientador + 1 linha por bolsista
+  // monta o grupo: 1 linha para o orientador + 1 linha por bolsista
   const linhas = []
-  orientadoresAtivos.forEach(o => {
-    const projeto = projetoPorOrientador[o.id]
-    const bolsistas = bolsistasPorOrientador[o.id] ?? []
+  grupos.forEach(({ orientador: o, projeto, bolsistas }) => {
     const titulares = bolsistas.filter(b => b.tipo !== 'voluntario')
     const voluntarios = bolsistas.filter(b => b.tipo === 'voluntario')
 

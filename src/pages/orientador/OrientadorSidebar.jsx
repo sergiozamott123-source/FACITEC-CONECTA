@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { LayoutDashboard, User, FolderOpen, Users, FileText, ClipboardList, Video, LogOut, ArrowLeftRight } from 'lucide-react'
 import { usePortalOrientador } from '@/contexts/PortalOrientadorContext'
-import { listarCiclos, listarRelatoriosDoOrientador, detectarCicloAtual } from '@/lib/relatorioMensal'
+import { listarCiclos, listarRelatoriosDoProjeto, detectarCicloAtual, relatorioEntregue } from '@/lib/relatorioMensal'
 import { listarCiclosVideo, listarVideosDoOrientador, statusVideoNoCiclo } from '@/lib/videoAcompanhamento'
 
 const NAV_ITEMS = [
@@ -24,16 +24,16 @@ export function OrientadorSidebar() {
   const [pendenteVideo, setPendenteVideo] = useState(false)
 
   useEffect(() => {
-    if (!orientador?.id || !projeto?.edicao_id) return
+    if (!orientador?.id || !projeto?.id || !projeto?.edicao_id) return
     let ativo = true
     Promise.all([
       listarCiclos(projeto.edicao_id),
-      listarRelatoriosDoOrientador(orientador.id),
+      listarRelatoriosDoProjeto(projeto.id),
     ]).then(([ciclos, relatorios]) => {
       if (!ativo) return
       const porCiclo = Object.fromEntries(relatorios.map(r => [r.ciclo_id, r]))
       const info = detectarCicloAtual(ciclos, porCiclo)
-      setPendente(!!info.ciclo && info.relatorio?.status !== 'enviado')
+      setPendente(!!info.ciclo && !relatorioEntregue(info.relatorio))
     }).catch(() => {})
     return () => { ativo = false }
   }, [orientador?.id, projeto?.edicao_id])

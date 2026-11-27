@@ -18,7 +18,7 @@ function useResumoSistema() {
           { count: bolsistasAtivos, error: e3 },
         ] = await Promise.all([
           supabase.from('edicao').select('programa_id').eq('status', 'ativo'),
-          supabase.from('orientador').select('*', { count: 'exact', head: true }).not('codigo_orientador', 'is', null),
+          supabase.from('orientador').select('*', { count: 'exact', head: true }).not('codigo_orientador', 'is', null).or('status.is.null,status.neq.substituido'),
           supabase.from('bolsista').select('*', { count: 'exact', head: true }).eq('status', 'ativo'),
         ])
         if (e1) throw e1

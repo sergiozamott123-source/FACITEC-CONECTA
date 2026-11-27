@@ -5,7 +5,7 @@ import { OrientadorSidebar } from './OrientadorSidebar'
 import { usePortalOrientador } from '@/contexts/PortalOrientadorContext'
 import { supabase } from '@/lib/supabase'
 import { listarSolicitacoesDoOrientador, marcarComoAtendida, TIPOS_SOLICITACAO } from '@/lib/solicitacoes'
-import { listarCiclos, listarRelatoriosDoOrientador, detectarCicloAtual, calcularBanner } from '@/lib/relatorioMensal'
+import { listarCiclos, listarRelatoriosDoProjeto, detectarCicloAtual, calcularBanner } from '@/lib/relatorioMensal'
 import { BannerRelatorioMensal } from '@/components/orientador/BannerRelatorioMensal'
 import { BoasVindasOrientadoraSubstituta } from '@/components/orientador/BoasVindasOrientadoraSubstituta'
 import { getMaxBolsistas } from '@/lib/programas'
@@ -82,7 +82,7 @@ export function OrientadorDashboard() {
   }, [orientador?.id])
 
   useEffect(() => {
-    if (!orientador?.id || !projeto?.edicao_id) return
+    if (!orientador?.id || !projeto?.id || !projeto?.edicao_id) return
     fetchBannerRelatorio()
   }, [orientador?.id, projeto?.edicao_id])
 
@@ -90,7 +90,7 @@ export function OrientadorDashboard() {
     try {
       const [ciclos, relatorios] = await Promise.all([
         listarCiclos(projeto.edicao_id),
-        listarRelatoriosDoOrientador(orientador.id),
+        listarRelatoriosDoProjeto(projeto.id),
       ])
       const porCiclo = Object.fromEntries(relatorios.map(r => [r.ciclo_id, r]))
       const info = detectarCicloAtual(ciclos, porCiclo)

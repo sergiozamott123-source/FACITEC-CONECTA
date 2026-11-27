@@ -149,7 +149,9 @@ export const bolsistaService = {
 
 export const contratoService = {
   list: async (edicaoId) => {
-    const select = '*, projeto:projeto_id(id, titulo), orientador:orientador_id(id, nome_completo, status)'
+    // `orientador` é quem assinou o contrato (histórico, não muda numa
+    // substituição); `projeto.orientador` é o orientador ATUAL do projeto.
+    const select = '*, projeto:projeto_id(id, titulo, orientador_id, orientador:orientador_id(id, nome_completo, status)), orientador:orientador_id(id, nome_completo, status)'
     if (!edicaoId) return db.list('contrato', { select })
     const ids = await projetoIdsDaEdicao(edicaoId)
     if (ids.length === 0) return EMPTY_LIST
@@ -177,7 +179,7 @@ export const termoAdesaoService = {
 
 export const pagamentoService = {
   list: (edicaoId) => db.list('pagamento', {
-    select: '*, bolsista:bolsista_id(id, nome_completo, tipo, orientador_id), edicao:edicao_id(id, data_inicio)',
+    select: '*, bolsista:bolsista_id(id, nome_completo, tipo, orientador_id, projeto_id), contrato:contrato_id(projeto_id), edicao:edicao_id(id, data_inicio)',
     filters: edicaoId ? [['edicao_id', 'eq', edicaoId]] : undefined,
   }),
   get: (id) => db.get('pagamento', id),

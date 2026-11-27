@@ -337,6 +337,7 @@ export default function SuperpainelM2() {
         .select('id, nome_completo, codigo_orientador, email, cpf, doc_identidade, doc_diploma, doc_regularidade_url')
         .in('id', orientIds)
         .not('codigo_orientador', 'is', null)
+        .or('status.is.null,status.neq.substituido')
         .order('codigo_orientador', { ascending: true })
       if (e1) throw e1
       if (!orientData?.length) { setOrientadores([]); setLoading(false); return }
