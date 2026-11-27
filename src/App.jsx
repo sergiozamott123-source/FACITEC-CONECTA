@@ -71,6 +71,12 @@ import { VideosAcompanhamento as VideosAcompanhamentoAdmin } from '@/pages/admin
 import { SecretariaAuthProvider } from '@/contexts/SecretariaAuthContext'
 import { RequireAcessoSecretaria } from '@/components/RequireAcessoSecretaria'
 import { RequireAcessoOrientador } from '@/components/RequireAcessoOrientador'
+import { ComiteProvider } from '@/contexts/ComiteContext'
+import { RequireAcessoComite } from '@/components/RequireAcessoComite'
+import { LoginComite } from '@/pages/comite/LoginComite'
+import { IdentificacaoSuplente } from '@/pages/comite/IdentificacaoSuplente'
+import { MeusEstandes } from '@/pages/comite/MeusEstandes'
+import { FichaEstande } from '@/pages/comite/FichaEstande'
 import { FormularioPesquisa } from '@/pages/pesquisa-banheiros/FormularioPesquisa'
 import { LoginPesquisa, RedefinirSenhaPesquisa, RequireAcessoPesquisa } from '@/pages/pesquisa-banheiros/AcessoPesquisa'
 import { PainelPesquisa, FichaPesquisa, RelatorioPesquisa } from '@/pages/pesquisa-banheiros/PainelPesquisa'
@@ -174,6 +180,19 @@ function App() {
               <Route path="*" element={<Navigate to="login" replace />} />
             </Routes>
           </OrientadorProvider>
+        } />
+        {/* Comitê Avaliador — avaliação dos estandes pelo celular (encerramento
+            do PIBIC Jr). O QR Code de cada estande aponta para /comite/estande/:projetoId. */}
+        <Route path="/comite/*" element={
+          <ComiteProvider>
+            <Routes>
+              <Route path="login" element={<LoginComite />} />
+              <Route path="identificacao" element={<RequireAcessoComite identificacao><IdentificacaoSuplente /></RequireAcessoComite>} />
+              <Route index element={<RequireAcessoComite><MeusEstandes /></RequireAcessoComite>} />
+              <Route path="estande/:projetoId" element={<RequireAcessoComite><FichaEstande /></RequireAcessoComite>} />
+              <Route path="*" element={<Navigate to="/comite" replace />} />
+            </Routes>
+          </ComiteProvider>
         } />
         {/* Portal de entrada institucional */}
         <Route path="/" element={<PortalEntrada />} />
