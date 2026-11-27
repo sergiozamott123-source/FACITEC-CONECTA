@@ -68,6 +68,7 @@ import { Inscritos } from '@/pages/admin/Inscritos'
 import { RelatoriosMensais } from '@/pages/admin/RelatoriosMensais'
 import { RelatorioNRH } from '@/pages/admin/RelatorioNRH'
 import { VideosAcompanhamento as VideosAcompanhamentoAdmin } from '@/pages/admin/VideosAcompanhamento'
+import { AvaliacaoComite } from '@/pages/admin/AvaliacaoComite'
 import { SecretariaAuthProvider } from '@/contexts/SecretariaAuthContext'
 import { RequireAcessoSecretaria } from '@/components/RequireAcessoSecretaria'
 import { RequireAcessoOrientador } from '@/components/RequireAcessoOrientador'
@@ -270,6 +271,7 @@ function App() {
                     <Route path="/admin/:programa/:ano/orientadores" element={<GerenciarUsuariosOrientadores />} />
                     <Route path="/admin/:programa/:ano/relatorios-mensais" element={<RelatoriosMensais />} />
                     <Route path="/admin/:programa/:ano/videos-acompanhamento" element={<VideosAcompanhamentoAdmin />} />
+                    <Route path="/admin/:programa/:ano/avaliacao-comite" element={<AvaliacaoComite />} />
                     <Route path="/admin/:programa/:ano/classificacao" element={<Classificacao />} />
                     <Route path="/admin/:programa/:ano/recursos" element={<ConvocacaoRecurso />} />
                     <Route path="/admin/:programa/:ano/recursos/:recursoId/painel" element={<PainelConsolidadoRecurso />} />

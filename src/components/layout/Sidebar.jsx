@@ -4,6 +4,7 @@ import {
   Archive,
   ArrowLeft,
   ArrowLeftRight,
+  Award,
   BarChart2,
   BookOpen,
   ChevronDown,
@@ -152,6 +153,14 @@ function buildCategoriasPrograma(ano, slug, programaNome, financeiroBadge, subst
         ...(slug === 'pibic-jr' ? [{ label: 'Vídeos de acompanhamento', href: `/admin/${slug}/${ano}/videos-acompanhamento`, icon: Video }] : []),
       ],
     },
+    // Avaliação dos estandes no encerramento — por ora só no PIBIC Jr
+    // (edital 01/2026, item 18.5). O Comitê usa as telas /comite/*.
+    ...(slug === 'pibic-jr' ? [{
+      titulo: 'Encerramento',
+      itens: [
+        { label: 'Avaliação do Comitê', href: `/admin/${slug}/${ano}/avaliacao-comite`, icon: Award },
+      ],
+    }] : []),
     {
       titulo: 'Relatórios e financeiro',
       itens: [

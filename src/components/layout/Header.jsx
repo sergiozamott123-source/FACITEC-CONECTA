@@ -12,6 +12,7 @@ const PAGE_NAMES = [
   { pattern: /^\/admin\/[^/]+\/[^/]+\/painel/, label: 'Painel do programa' },
   { pattern: /^\/admin\/[^/]+\/[^/]+\/configuracao/, label: 'Ficha de inscrição' },
   { pattern: /^\/admin\/[^/]+\/[^/]+\/m2\/contratos/, label: 'Contratos' },
+  { pattern: /^\/admin\/[^/]+\/[^/]+\/avaliacao-comite/, label: 'Avaliação do Comitê' },
   { pattern: /^\/admin\/configuracao-inscricao/, label: 'Configurações do sistema' },
   { pattern: /^\/admin\/gerenciar-usuarios-orientadores/, label: 'Orientadores' },
   { pattern: /^\/admin\/relatorios-mensais/, label: 'Obrigações do orientador' },
