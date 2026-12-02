@@ -1,5 +1,5 @@
 import { useNavigate } from 'react-router-dom'
-import { Briefcase, Users } from 'lucide-react'
+import { Briefcase, ClipboardCheck, Users } from 'lucide-react'
 
 // Card "Pesquisa Banheiros Públicos" removido da tela de abertura a pedido do
 // Sérgio (06/10/2026) — a funcionalidade continua existindo normalmente no
@@ -23,6 +23,12 @@ const CARDS = [
     subtitulo: 'Acompanhe seus bolsistas e solicitações',
     to: '/login/orientador',
   },
+  {
+    icon: ClipboardCheck,
+    titulo: 'Comitê de Avaliação de Projetos',
+    subtitulo: 'Avaliação dos estandes — membros e suplentes',
+    to: '/comite/login',
+  },
 ]
 
 // Visual de entrada no padrão do Portal CCAD (pedido do Sérgio, 17/11/2026):
@@ -45,7 +51,7 @@ export function PortalEntrada() {
           </p>
         </header>
 
-        <div className="w-full max-w-3xl grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-6">
+        <div className="w-full max-w-5xl grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6">
           {CARDS.map(({ icon: Icon, titulo, subtitulo, to }) => (
             <div
               key={to}
