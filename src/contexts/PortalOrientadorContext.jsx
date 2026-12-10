@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 
 const PortalOrientadorContext = createContext(null)
@@ -9,6 +9,13 @@ export function PortalOrientadorProvider({ children }) {
   const [orientador, setOrientador] = useState(null)
   const [projeto, setProjeto] = useState(null)
   const [loading, setLoading] = useState(true)
+  // Id do usuário cujo orientador já foi carregado. O Supabase dispara
+  // eventos de sessão (SIGNED_IN, TOKEN_REFRESHED) quando a janela volta a
+  // ficar ativa — por exemplo, ao fechar a janela de escolher arquivo. Se o
+  // usuário é o mesmo, atualizamos os dados em segundo plano, sem mostrar
+  // "Verificando acesso...", para não desmontar o formulário aberto
+  // (bug do anexo de fotos no relatório mensal, 10/12/2026).
+  const carregadoParaRef = useRef(null)
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -31,6 +38,7 @@ export function PortalOrientadorProvider({ children }) {
       if (session) {
         fetchOrientadorByUserId(session.user.id)
       } else {
+        carregadoParaRef.current = null
         setOrientador(null)
         setProjeto(null)
         localStorage.removeItem(SESSION_KEY)
@@ -42,7 +50,8 @@ export function PortalOrientadorProvider({ children }) {
   }, [])
 
   async function fetchOrientadorByUserId(userId) {
-    setLoading(true)
+    const silencioso = carregadoParaRef.current === userId
+    if (!silencioso) setLoading(true)
     const { data: orData } = await supabase
       .from('orientador')
       .select('*')
@@ -82,9 +91,18 @@ export function PortalOrientadorProvider({ children }) {
       prData = pr ?? null
     }
 
+    const novoCache = JSON.stringify({ orientador: orData, projeto: prData })
+    // Renovação de sessão sem mudança nos dados: mantém os mesmos objetos,
+    // senão as telas que dependem de [projeto] recarregam e apagam o que o
+    // orientador está fazendo (ex.: foto sendo anexada no relatório mensal).
+    if (silencioso && localStorage.getItem(SESSION_KEY) === novoCache) {
+      setLoading(false)
+      return
+    }
+    carregadoParaRef.current = userId
     setOrientador(orData)
     setProjeto(prData ?? null)
-    localStorage.setItem(SESSION_KEY, JSON.stringify({ orientador: orData, projeto: prData }))
+    localStorage.setItem(SESSION_KEY, novoCache)
     setLoading(false)
   }
 
@@ -101,6 +119,7 @@ export function PortalOrientadorProvider({ children }) {
 
   async function logout() {
     await supabase.auth.signOut()
+    carregadoParaRef.current = null
     setOrientador(null)
     setProjeto(null)
     localStorage.removeItem(SESSION_KEY)
